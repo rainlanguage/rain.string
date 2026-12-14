@@ -4,10 +4,10 @@ pragma solidity =0.8.25;
 
 import {Test} from "forge-std-1.16.2/src/Test.sol";
 
-import {LibJoin} from "../../../../src/lib/join/LibJoin.sol";
-import {LibJoinSlow} from "../../../lib/join/LibJoinSlow.sol";
+import {LibStringList, StringList} from "../../../../src/lib/list/LibStringList.sol";
+import {LibStringListSlow} from "../../../lib/list/LibStringListSlow.sol";
 
-contract LibJoinJoinTest is Test {
+contract LibStringListTest is Test {
     function freeMemoryPointer() internal pure returns (uint256) {
         uint256 pointer;
         assembly ("memory-safe") {
@@ -16,28 +16,43 @@ contract LibJoinJoinTest is Test {
         return pointer;
     }
 
+    function listOf(string[] memory parts) internal pure returns (StringList) {
+        StringList list = StringList.wrap(0);
+        for (uint256 i = 0; i < parts.length; i++) {
+            list = LibStringList.append(list, parts[i]);
+        }
+        return list;
+    }
+
     function testJoinReference(string[] memory parts) external pure {
-        assertEq(LibJoin.join(parts), LibJoinSlow.joinSlow(parts));
+        assertEq(LibStringList.join(listOf(parts)), LibStringListSlow.joinSlow(parts));
     }
 
     function testJoinEmpty() external pure {
-        assertEq(bytes(LibJoin.join(new string[](0))).length, 0);
+        assertEq(bytes(LibStringList.join(StringList.wrap(0))).length, 0);
+    }
+
+    function testAppendAllocatesOneWord(string memory part) external pure {
+        StringList list = LibStringList.append(StringList.wrap(0), "a");
+        uint256 start = freeMemoryPointer();
+        LibStringList.append(list, part);
+        assertEq(freeMemoryPointer() - start, 0x20);
     }
 
     function testJoinAllocatesOnlyTheResult(string[] memory parts) external pure {
+        StringList list = listOf(parts);
         uint256 start = freeMemoryPointer();
-        string memory joined = LibJoin.join(parts);
-        uint256 length = bytes(joined).length;
-        assertEq(freeMemoryPointer() - start, 0x20 + ((length + 0x1f) & ~uint256(0x1f)));
+        string memory joined = LibStringList.join(list);
+        assertEq(freeMemoryPointer() - start, 0x20 + ((bytes(joined).length + 0x1f) & ~uint256(0x1f)));
     }
 
     function testJoinZeroesTrailingPadding(string[] memory parts) external pure {
+        StringList list = listOf(parts);
         uint256 start = freeMemoryPointer();
         assembly ("memory-safe") {
-            mstore(0x40, start)
             for { let i := 0 } lt(i, 0x400) { i := add(i, 0x20) } { mstore(add(start, i), not(0)) }
         }
-        string memory joined = LibJoin.join(parts);
+        string memory joined = LibStringList.join(list);
         uint256 length = bytes(joined).length;
         uint256 end = 0x20 + ((length + 0x1f) & ~uint256(0x1f));
         for (uint256 i = 0x20 + length; i < end; i++) {
@@ -55,10 +70,10 @@ contract LibJoinJoinTest is Test {
             parts[i] = string(new bytes(100));
         }
         uint256 start = freeMemoryPointer();
-        LibJoinSlow.joinSlow(parts);
+        LibStringListSlow.joinSlow(parts);
         uint256 slow = freeMemoryPointer() - start;
         start = freeMemoryPointer();
-        LibJoin.join(parts);
+        LibStringList.join(listOf(parts));
         uint256 fast = freeMemoryPointer() - start;
         assertLt(fast * 16, slow);
     }
